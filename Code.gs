@@ -130,8 +130,26 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
     }, {}),
   );
 
+  // Count how many emails will be sent (rows without a sent status)
+  const ui = SpreadsheetApp.getUi();
+  const pendingCount = obj.filter((row) => row[EMAIL_SENT_COL] === "").length;
+
+  if (pendingCount === 0) {
+    ui.alert("No emails to send. All rows already have a value in the \"" + EMAIL_SENT_COL + "\" column.");
+    return;
+  }
+
+  const confirm = ui.alert(
+    "Confirm Send",
+    "About to send " + pendingCount + " email(s). Continue?",
+    ui.ButtonSet.YES_NO,
+  );
+  if (confirm !== ui.Button.YES) return;
+
   // Creates an array to record sent emails
   const out = [];
+  let sentCount = 0;
+  let errorCount = 0;
 
   // Loops through all the rows of data
   obj.forEach((row, rowIdx) => {
@@ -156,9 +174,11 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
         });
         // Edits cell to record email sent date
         out.push([new Date()]);
+        sentCount++;
       } catch (e) {
         // modify cell to record error
         out.push([e.message]);
+        errorCount++;
       }
     } else {
       out.push([row[EMAIL_SENT_COL]]);
@@ -167,6 +187,13 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
 
   // Updates the sheet with new data
   sheet.getRange(2, emailSentColIdx + 1, out.length).setValues(out);
+
+  // Show summary
+  let summary = sentCount + " email(s) sent successfully.";
+  if (errorCount > 0) {
+    summary += "\n" + errorCount + " error(s) — see the \"" + EMAIL_SENT_COL + "\" column for details.";
+  }
+  ui.alert("Mail Merge Complete", summary, ui.ButtonSet.OK);
 
   /**
    * Get a Gmail draft message by matching the subject line.
