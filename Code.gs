@@ -80,30 +80,33 @@ function showDraftPicker_(mode) {
     return;
   }
 
-  const subjects = templates.map((d) => d.getMessage().getSubject() || "(no subject)");
-  const list = subjects.map((s, i) => (i + 1) + ". " + s).join("\n");
+  const displayList = templates.map((d, i) => {
+    const subj = d.getMessage().getSubject() || "(no subject)";
+    const date = Utilities.formatDate(d.getMessage().getDate(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm");
+    return (i + 1) + ". " + subj + "  (" + date + ")";
+  }).join("\n");
 
   const response = ui.prompt(
     "Mail Merge — Select Template",
-    "Enter the number of the draft to use:\n\n" + list,
+    "Enter the number of the draft to use:\n\n" + displayList,
     ui.ButtonSet.OK_CANCEL,
   );
 
   if (response.getSelectedButton() !== ui.Button.OK) return;
 
   const choice = parseInt(response.getResponseText(), 10);
-  if (isNaN(choice) || choice < 1 || choice > subjects.length) {
+  if (isNaN(choice) || choice < 1 || choice > templates.length) {
     ui.alert("Invalid selection.");
     return;
   }
 
-  const subject = subjects[choice - 1];
+  const draft = templates[choice - 1];
   if (mode === "test") {
-    sendTestEmail(subject);
+    sendTestEmail(draft);
   } else if (mode === "drafts") {
-    createDrafts(subject);
+    createDrafts(draft);
   } else {
-    sendEmails(subject);
+    sendEmails(draft);
   }
 }
 
@@ -168,27 +171,21 @@ function parseRecipients_(cellValue) {
 }
 
 /**
- * Get a Gmail draft message by matching the subject line.
- * @param {string} subject_line to search for draft message
+ * Extract template data from a Gmail draft.
+ * @param {GmailDraft} draft the draft to use as a template
  * @return {object} containing the subject, plain and html message body, from, attachments
  */
-function getGmailTemplateFromDrafts_(subject_line) {
+function getTemplateFromDraft_(draft) {
   try {
-    const drafts = GmailApp.getDrafts();
-    const draft = drafts.filter(
-      (d) => d.getMessage().getSubject() === subject_line,
-    )[0];
     const msg = draft.getMessage();
 
     // Handles inline images and attachments so they can be included in the merge
     // Based on https://stackoverflow.com/a/65813881/1027723
-    const allInlineImages = draft.getMessage().getAttachments({
+    const allInlineImages = msg.getAttachments({
       includeInlineImages: true,
       includeAttachments: false,
     });
-    const attachments = draft
-      .getMessage()
-      .getAttachments({ includeInlineImages: false });
+    const attachments = msg.getAttachments({ includeInlineImages: false });
     const htmlBody = msg.getBody();
 
     // Creates an inline image object with the image name as key
@@ -208,7 +205,7 @@ function getGmailTemplateFromDrafts_(subject_line) {
 
     return {
       message: {
-        subject: subject_line,
+        subject: msg.getSubject(),
         text: msg.getPlainBody(),
         html: htmlBody,
       },
@@ -217,7 +214,7 @@ function getGmailTemplateFromDrafts_(subject_line) {
       inlineImages: inlineImagesObj,
     };
   } catch (e) {
-    throw new Error("Oops - can't find Gmail draft");
+    throw new Error("Failed to read Gmail draft: " + e.message);
   }
 }
 
@@ -256,9 +253,9 @@ function escapeData_(str) {
  * Loads template, reads sheet, validates columns and placeholders,
  * and returns everything needed for sending/drafting.
  */
-function loadMergeData_(subjectLine, sheet) {
-  if (!subjectLine) {
-    throw new Error("No draft subject line provided.");
+function loadMergeData_(draft, sheet) {
+  if (!draft) {
+    throw new Error("No draft provided.");
   }
   sheet = sheet || SpreadsheetApp.getActiveSheet();
 
@@ -266,7 +263,7 @@ function loadMergeData_(subjectLine, sheet) {
   const recipientCol = settings.recipientCol;
   const emailSentCol = settings.emailSentCol;
 
-  const emailTemplate = getGmailTemplateFromDrafts_(subjectLine);
+  const emailTemplate = getTemplateFromDraft_(draft);
 
   // Extract sender name from the draft's From field
   const fromHeader = emailTemplate.from || "";
@@ -317,9 +314,9 @@ function loadMergeData_(subjectLine, sheet) {
 // Mode: Send Test Email
 // ──────────────────────────────────────────────
 
-function sendTestEmail(subjectLine) {
+function sendTestEmail(draft) {
   const ui = SpreadsheetApp.getUi();
-  const mergeData = loadMergeData_(subjectLine);
+  const mergeData = loadMergeData_(draft);
   const { emailTemplate, senderName, obj } = mergeData;
 
   if (obj.length === 0) {
@@ -377,9 +374,9 @@ function sendTestEmail(subjectLine) {
 // Mode: Create Drafts
 // ──────────────────────────────────────────────
 
-function createDrafts(subjectLine) {
+function createDrafts(draft) {
   const ui = SpreadsheetApp.getUi();
-  const mergeData = loadMergeData_(subjectLine);
+  const mergeData = loadMergeData_(draft);
   const { emailTemplate, senderName, obj, emailSentColIdx, recipientCol, emailSentCol, sheet } = mergeData;
 
   const pendingCount = obj.filter((row) => row[emailSentCol] === "").length;
@@ -445,9 +442,9 @@ function createDrafts(subjectLine) {
 // Mode: Send Emails
 // ──────────────────────────────────────────────
 
-function sendEmails(subjectLine) {
+function sendEmails(draft) {
   const ui = SpreadsheetApp.getUi();
-  const mergeData = loadMergeData_(subjectLine);
+  const mergeData = loadMergeData_(draft);
   const { emailTemplate, senderName, obj, emailSentColIdx, recipientCol, emailSentCol, sheet } = mergeData;
 
   const pendingCount = obj.filter((row) => row[emailSentCol] === "").length;
