@@ -78,6 +78,27 @@ function showDraftPicker() {
  * @param {string} subjectLine (optional) for the email draft message
  * @param {Sheet} sheet to read data from
  */
+/**
+ * Parse a recipient cell value into an array of email addresses.
+ * Splits on commas, semicolons, and whitespace.
+ * Returns { valid: [...], invalid: [...] }
+ */
+function parseRecipients_(cellValue) {
+  const raw = String(cellValue || "").trim();
+  if (!raw) return { valid: [], invalid: [] };
+  const tokens = raw.split(/[,;\s]+/).filter((t) => t !== "");
+  const valid = [];
+  const invalid = [];
+  tokens.forEach((t) => {
+    if (/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(t)) {
+      valid.push(t);
+    } else {
+      invalid.push(t);
+    }
+  });
+  return { valid, invalid };
+}
+
 function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
   if (!subjectLine) {
     throw new Error("No draft subject line provided.");
@@ -160,19 +181,19 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
     // Only sends emails if email_sent cell is blank and not hidden by a filter
     if (row[EMAIL_SENT_COL] === "") {
       try {
-        const msgObj = fillInTemplateFromObject_(emailTemplate.message, row);
+        const recipients = parseRecipients_(row[RECIPIENT_COL]);
+        if (recipients.invalid.length > 0) {
+          throw new Error("Invalid email address(es): " + recipients.invalid.join(", "));
+        }
+        if (recipients.valid.length === 0) {
+          throw new Error("No email address provided");
+        }
 
-        // See https://developers.google.com/apps-script/reference/gmail/gmail-app#sendEmail(String,String,String,Object)
-        // If you need to send emails with unicode/emoji characters change GmailApp for MailApp
-        // Uncomment advanced parameters as needed (see docs for limitations)
-        GmailApp.sendEmail(row[RECIPIENT_COL], msgObj.subject, msgObj.text, {
+        const msgObj = fillInTemplateFromObject_(emailTemplate.message, row);
+        const toAddress = recipients.valid.join(",");
+
+        GmailApp.sendEmail(toAddress, msgObj.subject, msgObj.text, {
           htmlBody: msgObj.html,
-          // bcc: 'a.bcc@email.com',
-          // cc: 'a.cc@email.com',
-          // from: 'an.alias@email.com',
-          // name: 'name of the sender',
-          // replyTo: 'a.reply@email.com',
-          // noReply: true, // if the email should be sent from a generic no-reply email address (not available to gmail.com users)
           attachments: emailTemplate.attachments,
           inlineImages: emailTemplate.inlineImages,
         });
