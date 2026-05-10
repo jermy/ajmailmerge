@@ -1,7 +1,8 @@
-// To learn how to use this script, refer to the documentation:
-// https://developers.google.com/apps-script/samples/automations/mail-merge
-
 /*
+
+Based on script provided at
+https://developers.google.com/apps-script/samples/automations/mail-merge
+
 Copyright 2022 Martin Hawksey
 
 Licensed under the Apache License, Version 2.0 (the "License");
@@ -33,13 +34,26 @@ const EMAIL_SENT_COL = "Save the date sent?";
  */
 function onOpen() {
   const ui = SpreadsheetApp.getUi();
-  ui.createMenu("Mail Merge").addItem("Send Emails", "showDraftPicker").addToUi();
+  ui.createMenu("Mail Merge")
+    .addItem("Send Test Email", "showDraftPickerTest")
+    .addItem("Create Drafts", "showDraftPickerDrafts")
+    .addItem("Send Emails", "showDraftPickerSend")
+    .addToUi();
 }
 
+// ──────────────────────────────────────────────
+// Draft picker entry points
+// ──────────────────────────────────────────────
+
+function showDraftPickerTest() { showDraftPicker_("test"); }
+function showDraftPickerDrafts() { showDraftPicker_("drafts"); }
+function showDraftPickerSend() { showDraftPicker_("send"); }
+
 /**
- * Shows a prompt listing recent drafts for the user to pick from.
+ * Shows a prompt listing recent template drafts for the user to pick from,
+ * then routes to the appropriate action.
  */
-function showDraftPicker() {
+function showDraftPicker_(mode) {
   const ui = SpreadsheetApp.getUi();
   const drafts = GmailApp.getDrafts();
   // Only show drafts that have no recipients (To field empty) — these are templates
@@ -70,14 +84,20 @@ function showDraftPicker() {
     return;
   }
 
-  sendEmails(subjects[choice - 1]);
+  const subject = subjects[choice - 1];
+  if (mode === "test") {
+    sendTestEmail(subject);
+  } else if (mode === "drafts") {
+    createDrafts(subject);
+  } else {
+    sendEmails(subject);
+  }
 }
 
-/**
- * Sends emails from sheet data.
- * @param {string} subjectLine (optional) for the email draft message
- * @param {Sheet} sheet to read data from
- */
+// ──────────────────────────────────────────────
+// Shared helpers
+// ──────────────────────────────────────────────
+
 /**
  * Parse a recipient cell value into an array of email addresses.
  * Splits on commas, semicolons, and whitespace.
@@ -99,32 +119,112 @@ function parseRecipients_(cellValue) {
   return { valid, invalid };
 }
 
-function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
+/**
+ * Get a Gmail draft message by matching the subject line.
+ * @param {string} subject_line to search for draft message
+ * @return {object} containing the subject, plain and html message body, from, attachments
+ */
+function getGmailTemplateFromDrafts_(subject_line) {
+  try {
+    const drafts = GmailApp.getDrafts();
+    const draft = drafts.filter(
+      (d) => d.getMessage().getSubject() === subject_line,
+    )[0];
+    const msg = draft.getMessage();
+
+    // Handles inline images and attachments so they can be included in the merge
+    // Based on https://stackoverflow.com/a/65813881/1027723
+    const allInlineImages = draft.getMessage().getAttachments({
+      includeInlineImages: true,
+      includeAttachments: false,
+    });
+    const attachments = draft
+      .getMessage()
+      .getAttachments({ includeInlineImages: false });
+    const htmlBody = msg.getBody();
+
+    // Creates an inline image object with the image name as key
+    const img_obj = allInlineImages.reduce((obj, i) => {
+      obj[i.getName()] = i;
+      return obj;
+    }, {});
+
+    // Regexp searches for all img string positions with cid
+    const imgexp = /<img.*?src="cid:(.*?)".*?alt="(.*?)"[^\>]+>/g;
+    const matches = [...htmlBody.matchAll(imgexp)];
+
+    const inlineImagesObj = {};
+    for (const match of matches) {
+      inlineImagesObj[match[1]] = img_obj[match[2]];
+    }
+
+    return {
+      message: {
+        subject: subject_line,
+        text: msg.getPlainBody(),
+        html: htmlBody,
+      },
+      from: msg.getFrom(),
+      attachments: attachments,
+      inlineImages: inlineImagesObj,
+    };
+  } catch (e) {
+    throw new Error("Oops - can't find Gmail draft");
+  }
+}
+
+/**
+ * Fill template string with data object.
+ * @param {object} template object containing {{}} markers which are replaced with data
+ * @param {object} data object used to replace {{}} markers
+ * @return {object} message replaced with data
+ */
+function fillInTemplateFromObject_(template, data) {
+  let template_string = JSON.stringify(template);
+  template_string = template_string.replace(/{{[^{}]+}}/g, (key) => {
+    return escapeData_(data[key.replace(/[{}]+/g, "")] || "");
+  });
+  return JSON.parse(template_string);
+}
+
+/**
+ * Escape cell data to make JSON safe.
+ * @param {string} str to escape JSON special characters from
+ * @return {string} escaped string
+ */
+function escapeData_(str) {
+  return str
+    .replace(/[\\]/g, "\\\\")
+    .replace(/[\"]/g, '\\"')
+    .replace(/[\/]/g, "\\/")
+    .replace(/[\b]/g, "\\b")
+    .replace(/[\f]/g, "\\f")
+    .replace(/[\n]/g, "\\n")
+    .replace(/[\r]/g, "\\r")
+    .replace(/[\t]/g, "\\t");
+}
+
+/**
+ * Loads template, reads sheet, validates columns and placeholders,
+ * and returns everything needed for sending/drafting.
+ */
+function loadMergeData_(subjectLine, sheet) {
   if (!subjectLine) {
     throw new Error("No draft subject line provided.");
   }
-  const processedSubjectLine = subjectLine;
+  sheet = sheet || SpreadsheetApp.getActiveSheet();
 
-  // Gets the draft Gmail message to use as a template
-  const emailTemplate = getGmailTemplateFromDrafts_(processedSubjectLine);
+  const emailTemplate = getGmailTemplateFromDrafts_(subjectLine);
 
-  // Extract sender name from the draft's From field (e.g. "Jane Doe <jane@example.com>")
+  // Extract sender name from the draft's From field
   const fromHeader = emailTemplate.from || "";
   const nameMatch = fromHeader.match(/^([^<]+)</);
   const senderName = nameMatch ? nameMatch[1].trim() : "";
 
-  // Gets the data from the passed sheet
   const dataRange = sheet.getDataRange();
-  // Fetches displayed values for each row in the Range HT Andrew Roberts
-  // https://mashe.hawksey.info/2020/04/a-bulk-email-mail-merge-with-gmail-and-google-sheets-solution-evolution-using-v8/#comment-187490
-  // @see https://developers.google.com/apps-script/reference/spreadsheet/range#getdisplayvalues
   const data = dataRange.getDisplayValues();
-
-  // Assumes row 1 contains our column headings
   const heads = data.shift();
 
-  // Gets the index of the column named 'Email Status' (Assumes header names are unique)
-  // @see http://ramblings.mcpher.com/Home/excelquirks/gooscript/arrayfunctions
   const emailSentColIdx = heads.indexOf(EMAIL_SENT_COL);
   const recipientColIdx = heads.indexOf(RECIPIENT_COL);
 
@@ -150,9 +250,7 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
     );
   }
 
-  // Converts 2d array into an object array
-  // See https://stackoverflow.com/a/22917499/1027723
-  // For a pretty version, see https://mashe.hawksey.info/?p=17869/#comment-184945
+  // Convert 2d array into object array
   const obj = data.map((r) =>
     heads.reduce((o, k, i) => {
       o[k] = r[i] || "";
@@ -160,8 +258,146 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
     }, {}),
   );
 
-  // Count how many emails will be sent (rows without a sent status)
+  return { emailTemplate, senderName, heads, obj, emailSentColIdx, sheet };
+}
+
+// ──────────────────────────────────────────────
+// Mode: Send Test Email
+// ──────────────────────────────────────────────
+
+function sendTestEmail(subjectLine) {
   const ui = SpreadsheetApp.getUi();
+  const mergeData = loadMergeData_(subjectLine);
+  const { emailTemplate, senderName, obj } = mergeData;
+
+  if (obj.length === 0) {
+    ui.alert("No data rows found in the sheet.");
+    return;
+  }
+
+  // Prompt for row number
+  const rowResponse = ui.prompt(
+    "Test Email — Select Row",
+    "Which data row to use for test data? (1 to " + obj.length + ")",
+    ui.ButtonSet.OK_CANCEL,
+  );
+  if (rowResponse.getSelectedButton() !== ui.Button.OK) return;
+
+  const rowNum = parseInt(rowResponse.getResponseText(), 10);
+  if (isNaN(rowNum) || rowNum < 1 || rowNum > obj.length) {
+    ui.alert("Invalid row number.");
+    return;
+  }
+
+  // Prompt for test email address
+  const emailResponse = ui.prompt(
+    "Test Email — Recipient",
+    "Enter the email address to send the test to:",
+    ui.ButtonSet.OK_CANCEL,
+  );
+  if (emailResponse.getSelectedButton() !== ui.Button.OK) return;
+
+  const testRecipients = parseRecipients_(emailResponse.getResponseText());
+  if (testRecipients.invalid.length > 0) {
+    ui.alert("Invalid email address: " + testRecipients.invalid.join(", "));
+    return;
+  }
+  if (testRecipients.valid.length === 0) {
+    ui.alert("No email address provided.");
+    return;
+  }
+
+  const row = obj[rowNum - 1];
+  const msgObj = fillInTemplateFromObject_(emailTemplate.message, row);
+  const toAddress = testRecipients.valid.join(",");
+
+  GmailApp.sendEmail(toAddress, "[TEST] " + msgObj.subject, msgObj.text, {
+    htmlBody: msgObj.html,
+    name: senderName,
+    attachments: emailTemplate.attachments,
+    inlineImages: emailTemplate.inlineImages,
+  });
+
+  ui.alert("Test Email Sent", "Test email sent to " + toAddress + " using data from row " + rowNum + ".", ui.ButtonSet.OK);
+}
+
+// ──────────────────────────────────────────────
+// Mode: Create Drafts
+// ──────────────────────────────────────────────
+
+function createDrafts(subjectLine) {
+  const ui = SpreadsheetApp.getUi();
+  const mergeData = loadMergeData_(subjectLine);
+  const { emailTemplate, senderName, obj, emailSentColIdx, sheet } = mergeData;
+
+  const pendingCount = obj.filter((row) => row[EMAIL_SENT_COL] === "").length;
+
+  if (pendingCount === 0) {
+    ui.alert("No drafts to create. All rows already have a value in the \"" + EMAIL_SENT_COL + "\" column.");
+    return;
+  }
+
+  const confirm = ui.alert(
+    "Confirm Create Drafts",
+    "About to create " + pendingCount + " draft(s). Continue?",
+    ui.ButtonSet.YES_NO,
+  );
+  if (confirm !== ui.Button.YES) return;
+
+  const out = [];
+  let draftCount = 0;
+  let errorCount = 0;
+
+  obj.forEach((row) => {
+    if (row[EMAIL_SENT_COL] === "") {
+      try {
+        const recipients = parseRecipients_(row[RECIPIENT_COL]);
+        if (recipients.invalid.length > 0) {
+          throw new Error("Invalid email address(es): " + recipients.invalid.join(", "));
+        }
+        if (recipients.valid.length === 0) {
+          throw new Error("No email address provided");
+        }
+
+        const msgObj = fillInTemplateFromObject_(emailTemplate.message, row);
+        const toAddress = recipients.valid.join(",");
+
+        GmailApp.createDraft(toAddress, msgObj.subject, msgObj.text, {
+          htmlBody: msgObj.html,
+          name: senderName,
+          attachments: emailTemplate.attachments,
+          inlineImages: emailTemplate.inlineImages,
+        });
+
+        out.push(["Draft created " + new Date()]);
+        draftCount++;
+      } catch (e) {
+        out.push([e.message]);
+        errorCount++;
+      }
+    } else {
+      out.push([row[EMAIL_SENT_COL]]);
+    }
+  });
+
+  sheet.getRange(2, emailSentColIdx + 1, out.length).setValues(out);
+
+  let summary = draftCount + " draft(s) created.";
+  if (errorCount > 0) {
+    summary += "\n" + errorCount + " error(s) — see the \"" + EMAIL_SENT_COL + "\" column for details.";
+  }
+  ui.alert("Create Drafts Complete", summary, ui.ButtonSet.OK);
+}
+
+// ──────────────────────────────────────────────
+// Mode: Send Emails
+// ──────────────────────────────────────────────
+
+function sendEmails(subjectLine) {
+  const ui = SpreadsheetApp.getUi();
+  const mergeData = loadMergeData_(subjectLine);
+  const { emailTemplate, senderName, obj, emailSentColIdx, sheet } = mergeData;
+
   const pendingCount = obj.filter((row) => row[EMAIL_SENT_COL] === "").length;
 
   if (pendingCount === 0) {
@@ -176,14 +412,11 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
   );
   if (confirm !== ui.Button.YES) return;
 
-  // Creates an array to record sent emails
   const out = [];
   let sentCount = 0;
   let errorCount = 0;
 
-  // Loops through all the rows of data
-  obj.forEach((row, rowIdx) => {
-    // Only sends emails if email_sent cell is blank and not hidden by a filter
+  obj.forEach((row) => {
     if (row[EMAIL_SENT_COL] === "") {
       try {
         const recipients = parseRecipients_(row[RECIPIENT_COL]);
@@ -203,11 +436,10 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
           attachments: emailTemplate.attachments,
           inlineImages: emailTemplate.inlineImages,
         });
-        // Edits cell to record email sent date
+
         out.push([new Date()]);
         sentCount++;
       } catch (e) {
-        // modify cell to record error
         out.push([e.message]);
         errorCount++;
       }
@@ -216,121 +448,11 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
     }
   });
 
-  // Updates the sheet with new data
   sheet.getRange(2, emailSentColIdx + 1, out.length).setValues(out);
 
-  // Show summary
   let summary = sentCount + " email(s) sent successfully.";
   if (errorCount > 0) {
     summary += "\n" + errorCount + " error(s) — see the \"" + EMAIL_SENT_COL + "\" column for details.";
   }
   ui.alert("Mail Merge Complete", summary, ui.ButtonSet.OK);
-
-  /**
-   * Get a Gmail draft message by matching the subject line.
-   * @param {string} subject_line to search for draft message
-   * @return {object} containing the subject, plain and html message body and attachments
-   */
-  function getGmailTemplateFromDrafts_(subject_line) {
-    try {
-      // get drafts
-      const drafts = GmailApp.getDrafts();
-      // filter the drafts that match subject line
-      const draft = drafts.filter(subjectFilter_(subject_line))[0];
-      // get the message object
-      const msg = draft.getMessage();
-
-      // Handles inline images and attachments so they can be included in the merge
-      // Based on https://stackoverflow.com/a/65813881/1027723
-      // Gets all attachments and inline image attachments
-      const allInlineImages = draft.getMessage().getAttachments({
-        includeInlineImages: true,
-        includeAttachments: false,
-      });
-      const attachments = draft
-        .getMessage()
-        .getAttachments({ includeInlineImages: false });
-      const htmlBody = msg.getBody();
-
-      // Creates an inline image object with the image name as key
-      // (can't rely on image index as array based on insert order)
-      const img_obj = allInlineImages.reduce((obj, i) => {
-        obj[i.getName()] = i;
-        return obj;
-      }, {});
-
-      //Regexp searches for all img string positions with cid
-      const imgexp = /<img.*?src="cid:(.*?)".*?alt="(.*?)"[^\>]+>/g;
-      const matches = [...htmlBody.matchAll(imgexp)];
-
-      //Initiates the allInlineImages object
-      const inlineImagesObj = {};
-      for (const match of matches) {
-        inlineImagesObj[match[1]] = img_obj[match[2]];
-      }
-
-      return {
-        message: {
-          subject: subject_line,
-          text: msg.getPlainBody(),
-          html: htmlBody,
-        },
-        from: msg.getFrom(),
-        attachments: attachments,
-        inlineImages: inlineImagesObj,
-      };
-    } catch (e) {
-      throw new Error("Oops - can't find Gmail draft");
-    }
-
-    /**
-     * Filter draft objects with the matching subject linemessage by matching the subject line.
-     * @param {string} subject_line to search for draft message
-     * @return {object} GmailDraft object
-     */
-    function subjectFilter_(subject_line) {
-      return (element) => {
-        if (element.getMessage().getSubject() === subject_line) {
-          return element;
-        }
-      };
-    }
-  }
-
-  /**
-   * Fill template string with data object
-   * @see https://stackoverflow.com/a/378000/1027723
-   * @param {string} template string containing {{}} markers which are replaced with data
-   * @param {object} data object used to replace {{}} markers
-   * @return {object} message replaced with data
-   */
-  function fillInTemplateFromObject_(template, data) {
-    // We have two templates one for plain text and the html body
-    // Stringifing the object means we can do a global replace
-    let template_string = JSON.stringify(template);
-
-    // Token replacement
-    template_string = template_string.replace(/{{[^{}]+}}/g, (key) => {
-      return escapeData_(data[key.replace(/[{}]+/g, "")] || "");
-    });
-    return JSON.parse(template_string);
-  }
-
-  /**
-   * Escape cell data to make JSON safe
-   * @see https://stackoverflow.com/a/9204218/1027723
-   * @param {string} str to escape JSON special characters from
-   * @return {string} escaped string
-   */
-  function escapeData_(str) {
-    return str
-      .replace(/[\\]/g, "\\\\")
-      .replace(/[\"]/g, '\\"')
-      .replace(/[\/]/g, "\\/")
-      .replace(/[\b]/g, "\\b")
-      .replace(/[\f]/g, "\\f")
-      .replace(/[\n]/g, "\\n")
-      .replace(/[\r]/g, "\\r")
-      .replace(/[\t]/g, "\\t");
-  }
 }
