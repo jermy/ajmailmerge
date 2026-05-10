@@ -25,8 +25,8 @@ limitations under the License.
  * Change these to match the column names you are using for email
  * recipient addresses and email sent column.
  */
-const RECIPIENT_COL = "Recipient";
-const EMAIL_SENT_COL = "Email Sent";
+const RECIPIENT_COL = "Email address";
+const EMAIL_SENT_COL = "Save the date sent?";
 
 /**
  * Creates the menu item "Mail Merge" for user to run scripts on drop-down.
