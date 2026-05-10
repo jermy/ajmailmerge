@@ -324,16 +324,17 @@ function sendTestEmail(draft) {
     return;
   }
 
-  // Prompt for row number
+  // Prompt for spreadsheet row number (row 1 is the header, data starts at row 2)
+  const lastRow = obj.length + 1;
   const rowResponse = ui.prompt(
     "Test Email — Select Row",
-    "Which data row to use for test data? (1 to " + obj.length + ")",
+    "Which spreadsheet row to use for test data? (2 to " + lastRow + ")",
     ui.ButtonSet.OK_CANCEL,
   );
   if (rowResponse.getSelectedButton() !== ui.Button.OK) return;
 
   const rowNum = parseInt(rowResponse.getResponseText(), 10);
-  if (isNaN(rowNum) || rowNum < 1 || rowNum > obj.length) {
+  if (isNaN(rowNum) || rowNum < 2 || rowNum > lastRow) {
     ui.alert("Invalid row number.");
     return;
   }
@@ -356,7 +357,7 @@ function sendTestEmail(draft) {
     return;
   }
 
-  const row = obj[rowNum - 1];
+  const row = obj[rowNum - 2];
   const msgObj = fillInTemplateFromObject_(emailTemplate.message, row);
   const toAddress = testRecipients.valid.join(",");
 
