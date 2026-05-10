@@ -23,11 +23,22 @@ limitations under the License.
  */
 
 /**
- * Change these to match the column names you are using for email
- * recipient addresses and email sent column.
+ * Default column names — can be overridden per-spreadsheet via Settings.
  */
-const RECIPIENT_COL = "Email address";
-const EMAIL_SENT_COL = "Save the date sent?";
+const DEFAULT_RECIPIENT_COL = "Recipient";
+const DEFAULT_EMAIL_SENT_COL = "Email Sent";
+
+/**
+ * Returns the configured column names for this spreadsheet,
+ * falling back to defaults if not set.
+ */
+function getColumnSettings_() {
+  const props = PropertiesService.getDocumentProperties();
+  return {
+    recipientCol: props.getProperty("recipientCol") || DEFAULT_RECIPIENT_COL,
+    emailSentCol: props.getProperty("emailSentCol") || DEFAULT_EMAIL_SENT_COL,
+  };
+}
 
 /**
  * Creates the menu item "Mail Merge" for user to run scripts on drop-down.
@@ -38,6 +49,8 @@ function onOpen() {
     .addItem("Send Test Email", "showDraftPickerTest")
     .addItem("Create Drafts", "showDraftPickerDrafts")
     .addItem("Send Emails", "showDraftPickerSend")
+    .addSeparator()
+    .addItem("Settings", "showSettings")
     .addToUi();
 }
 
@@ -92,6 +105,41 @@ function showDraftPicker_(mode) {
   } else {
     sendEmails(subject);
   }
+}
+
+// ──────────────────────────────────────────────
+// Settings
+// ──────────────────────────────────────────────
+
+function showSettings() {
+  const ui = SpreadsheetApp.getUi();
+  const settings = getColumnSettings_();
+
+  const recipientResponse = ui.prompt(
+    "Settings — Recipient Column",
+    "Column name for email addresses (currently: \"" + settings.recipientCol + "\").\n\nLeave blank to keep current value.",
+    ui.ButtonSet.OK_CANCEL,
+  );
+  if (recipientResponse.getSelectedButton() !== ui.Button.OK) return;
+
+  const statusResponse = ui.prompt(
+    "Settings — Status Column",
+    "Column name for send status (currently: \"" + settings.emailSentCol + "\").\n\nLeave blank to keep current value.",
+    ui.ButtonSet.OK_CANCEL,
+  );
+  if (statusResponse.getSelectedButton() !== ui.Button.OK) return;
+
+  const props = PropertiesService.getDocumentProperties();
+  const newRecipient = recipientResponse.getResponseText().trim();
+  const newStatus = statusResponse.getResponseText().trim();
+
+  if (newRecipient) props.setProperty("recipientCol", newRecipient);
+  if (newStatus) props.setProperty("emailSentCol", newStatus);
+
+  const final = getColumnSettings_();
+  ui.alert("Settings Saved",
+    "Recipient column: \"" + final.recipientCol + "\"\nStatus column: \"" + final.emailSentCol + "\"",
+    ui.ButtonSet.OK);
 }
 
 // ──────────────────────────────────────────────
@@ -214,6 +262,10 @@ function loadMergeData_(subjectLine, sheet) {
   }
   sheet = sheet || SpreadsheetApp.getActiveSheet();
 
+  const settings = getColumnSettings_();
+  const recipientCol = settings.recipientCol;
+  const emailSentCol = settings.emailSentCol;
+
   const emailTemplate = getGmailTemplateFromDrafts_(subjectLine);
 
   // Extract sender name from the draft's From field
@@ -225,14 +277,14 @@ function loadMergeData_(subjectLine, sheet) {
   const data = dataRange.getDisplayValues();
   const heads = data.shift();
 
-  const emailSentColIdx = heads.indexOf(EMAIL_SENT_COL);
-  const recipientColIdx = heads.indexOf(RECIPIENT_COL);
+  const emailSentColIdx = heads.indexOf(emailSentCol);
+  const recipientColIdx = heads.indexOf(recipientCol);
 
   if (recipientColIdx === -1) {
-    throw new Error('Missing required column "' + RECIPIENT_COL + '". Found columns: ' + heads.join(', '));
+    throw new Error('Missing required column "' + recipientCol + '". Found columns: ' + heads.join(', '));
   }
   if (emailSentColIdx === -1) {
-    throw new Error('Missing required column "' + EMAIL_SENT_COL + '". Found columns: ' + heads.join(', '));
+    throw new Error('Missing required column "' + emailSentCol + '". Found columns: ' + heads.join(', '));
   }
 
   // Check that all placeholders in the template have matching columns
@@ -258,7 +310,7 @@ function loadMergeData_(subjectLine, sheet) {
     }, {}),
   );
 
-  return { emailTemplate, senderName, heads, obj, emailSentColIdx, sheet };
+  return { emailTemplate, senderName, heads, obj, emailSentColIdx, recipientCol, emailSentCol, sheet };
 }
 
 // ──────────────────────────────────────────────
@@ -328,12 +380,12 @@ function sendTestEmail(subjectLine) {
 function createDrafts(subjectLine) {
   const ui = SpreadsheetApp.getUi();
   const mergeData = loadMergeData_(subjectLine);
-  const { emailTemplate, senderName, obj, emailSentColIdx, sheet } = mergeData;
+  const { emailTemplate, senderName, obj, emailSentColIdx, recipientCol, emailSentCol, sheet } = mergeData;
 
-  const pendingCount = obj.filter((row) => row[EMAIL_SENT_COL] === "").length;
+  const pendingCount = obj.filter((row) => row[emailSentCol] === "").length;
 
   if (pendingCount === 0) {
-    ui.alert("No drafts to create. All rows already have a value in the \"" + EMAIL_SENT_COL + "\" column.");
+    ui.alert("No drafts to create. All rows already have a value in the \"" + emailSentCol + "\" column.");
     return;
   }
 
@@ -349,9 +401,9 @@ function createDrafts(subjectLine) {
   let errorCount = 0;
 
   obj.forEach((row) => {
-    if (row[EMAIL_SENT_COL] === "") {
+    if (row[emailSentCol] === "") {
       try {
-        const recipients = parseRecipients_(row[RECIPIENT_COL]);
+        const recipients = parseRecipients_(row[recipientCol]);
         if (recipients.invalid.length > 0) {
           throw new Error("Invalid email address(es): " + recipients.invalid.join(", "));
         }
@@ -376,7 +428,7 @@ function createDrafts(subjectLine) {
         errorCount++;
       }
     } else {
-      out.push([row[EMAIL_SENT_COL]]);
+      out.push([row[emailSentCol]]);
     }
   });
 
@@ -384,7 +436,7 @@ function createDrafts(subjectLine) {
 
   let summary = draftCount + " draft(s) created.";
   if (errorCount > 0) {
-    summary += "\n" + errorCount + " error(s) — see the \"" + EMAIL_SENT_COL + "\" column for details.";
+    summary += "\n" + errorCount + " error(s) — see the \"" + emailSentCol + "\" column for details.";
   }
   ui.alert("Create Drafts Complete", summary, ui.ButtonSet.OK);
 }
@@ -396,12 +448,12 @@ function createDrafts(subjectLine) {
 function sendEmails(subjectLine) {
   const ui = SpreadsheetApp.getUi();
   const mergeData = loadMergeData_(subjectLine);
-  const { emailTemplate, senderName, obj, emailSentColIdx, sheet } = mergeData;
+  const { emailTemplate, senderName, obj, emailSentColIdx, recipientCol, emailSentCol, sheet } = mergeData;
 
-  const pendingCount = obj.filter((row) => row[EMAIL_SENT_COL] === "").length;
+  const pendingCount = obj.filter((row) => row[emailSentCol] === "").length;
 
   if (pendingCount === 0) {
-    ui.alert("No emails to send. All rows already have a value in the \"" + EMAIL_SENT_COL + "\" column.");
+    ui.alert("No emails to send. All rows already have a value in the \"" + emailSentCol + "\" column.");
     return;
   }
 
@@ -417,9 +469,9 @@ function sendEmails(subjectLine) {
   let errorCount = 0;
 
   obj.forEach((row) => {
-    if (row[EMAIL_SENT_COL] === "") {
+    if (row[emailSentCol] === "") {
       try {
-        const recipients = parseRecipients_(row[RECIPIENT_COL]);
+        const recipients = parseRecipients_(row[recipientCol]);
         if (recipients.invalid.length > 0) {
           throw new Error("Invalid email address(es): " + recipients.invalid.join(", "));
         }
@@ -444,7 +496,7 @@ function sendEmails(subjectLine) {
         errorCount++;
       }
     } else {
-      out.push([row[EMAIL_SENT_COL]]);
+      out.push([row[emailSentCol]]);
     }
   });
 
@@ -452,7 +504,7 @@ function sendEmails(subjectLine) {
 
   let summary = sentCount + " email(s) sent successfully.";
   if (errorCount > 0) {
-    summary += "\n" + errorCount + " error(s) — see the \"" + EMAIL_SENT_COL + "\" column for details.";
+    summary += "\n" + errorCount + " error(s) — see the \"" + emailSentCol + "\" column for details.";
   }
   ui.alert("Mail Merge Complete", summary, ui.ButtonSet.OK);
 }
