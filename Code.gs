@@ -37,26 +37,36 @@ function onOpen() {
 }
 
 /**
- * Returns the 10 most recent Gmail drafts for the picker dialog.
- */
-function getRecentDrafts() {
-  const drafts = GmailApp.getDrafts();
-  return drafts.slice(0, 10).map((draft) => {
-    const msg = draft.getMessage();
-    return {
-      subject: msg.getSubject() || "(no subject)",
-    };
-  });
-}
-
-/**
- * Shows a modal dialog for selecting a draft template.
+ * Shows a prompt listing recent drafts for the user to pick from.
  */
 function showDraftPicker() {
-  const html = HtmlService.createHtmlOutputFromFile("DraftPicker")
-    .setWidth(400)
-    .setHeight(250);
-  SpreadsheetApp.getUi().showModalDialog(html, "Mail Merge — Select Template");
+  const ui = SpreadsheetApp.getUi();
+  const drafts = GmailApp.getDrafts();
+  const recent = drafts.slice(0, 10);
+
+  if (recent.length === 0) {
+    ui.alert("No Gmail drafts found. Create a draft to use as a template.");
+    return;
+  }
+
+  const subjects = recent.map((d) => d.getMessage().getSubject() || "(no subject)");
+  const list = subjects.map((s, i) => (i + 1) + ". " + s).join("\n");
+
+  const response = ui.prompt(
+    "Mail Merge — Select Template",
+    "Enter the number of the draft to use:\n\n" + list,
+    ui.ButtonSet.OK_CANCEL,
+  );
+
+  if (response.getSelectedButton() !== ui.Button.OK) return;
+
+  const choice = parseInt(response.getResponseText(), 10);
+  if (isNaN(choice) || choice < 1 || choice > subjects.length) {
+    ui.alert("Invalid selection.");
+    return;
+  }
+
+  sendEmails(subjects[choice - 1]);
 }
 
 /**
