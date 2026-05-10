@@ -105,6 +105,21 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
     throw new Error('Missing required column "' + EMAIL_SENT_COL + '". Found columns: ' + heads.join(', '));
   }
 
+  // Check that all placeholders in the template have matching columns
+  const templateText = emailTemplate.message.subject + " " +
+    emailTemplate.message.text + " " + emailTemplate.message.html;
+  const placeholders = [...new Set(
+    (templateText.match(/{{[^{}]+}}/g) || []).map((p) => p.replace(/[{}]+/g, "")),
+  )];
+  const missingColumns = placeholders.filter((p) => !heads.includes(p));
+  if (missingColumns.length > 0) {
+    throw new Error(
+      "Template has placeholders without matching columns: " +
+        missingColumns.map((c) => "{{" + c + "}}").join(", ") +
+        ". Available columns: " + heads.join(", "),
+    );
+  }
+
   // Converts 2d array into an object array
   // See https://stackoverflow.com/a/22917499/1027723
   // For a pretty version, see https://mashe.hawksey.info/?p=17869/#comment-184945
