@@ -74,6 +74,14 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
   // Gets the index of the column named 'Email Status' (Assumes header names are unique)
   // @see http://ramblings.mcpher.com/Home/excelquirks/gooscript/arrayfunctions
   const emailSentColIdx = heads.indexOf(EMAIL_SENT_COL);
+  const recipientColIdx = heads.indexOf(RECIPIENT_COL);
+
+  if (recipientColIdx === -1) {
+    throw new Error('Missing required column "' + RECIPIENT_COL + '". Found columns: ' + heads.join(', '));
+  }
+  if (emailSentColIdx === -1) {
+    throw new Error('Missing required column "' + EMAIL_SENT_COL + '". Found columns: ' + heads.join(', '));
+  }
 
   // Converts 2d array into an object array
   // See https://stackoverflow.com/a/22917499/1027723
