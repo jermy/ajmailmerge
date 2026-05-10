@@ -42,14 +42,18 @@ function onOpen() {
 function showDraftPicker() {
   const ui = SpreadsheetApp.getUi();
   const drafts = GmailApp.getDrafts();
-  const recent = drafts.slice(0, 10);
+  // Only show drafts that have no recipients (To field empty) — these are templates
+  const templates = drafts.filter((d) => {
+    const to = d.getMessage().getTo();
+    return !to || to.trim() === "";
+  }).slice(0, 10);
 
-  if (recent.length === 0) {
-    ui.alert("No Gmail drafts found. Create a draft to use as a template.");
+  if (templates.length === 0) {
+    ui.alert("No template drafts found. Create a draft with no recipients to use as a template.");
     return;
   }
 
-  const subjects = recent.map((d) => d.getMessage().getSubject() || "(no subject)");
+  const subjects = templates.map((d) => d.getMessage().getSubject() || "(no subject)");
   const list = subjects.map((s, i) => (i + 1) + ". " + s).join("\n");
 
   const response = ui.prompt(
