@@ -302,7 +302,7 @@ function loadMergeData_(draft, sheet) {
   // Convert 2d array into object array
   const obj = data.map((r) =>
     heads.reduce((o, k, i) => {
-      o[k] = r[i] || "";
+      o[k] = (r[i] || "").trim();
       return o;
     }, {}),
   );
