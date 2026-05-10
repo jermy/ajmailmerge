@@ -33,7 +33,30 @@ const EMAIL_SENT_COL = "Email Sent";
  */
 function onOpen() {
   const ui = SpreadsheetApp.getUi();
-  ui.createMenu("Mail Merge").addItem("Send Emails", "sendEmails").addToUi();
+  ui.createMenu("Mail Merge").addItem("Send Emails", "showDraftPicker").addToUi();
+}
+
+/**
+ * Returns the 10 most recent Gmail drafts for the picker dialog.
+ */
+function getRecentDrafts() {
+  const drafts = GmailApp.getDrafts();
+  return drafts.slice(0, 10).map((draft) => {
+    const msg = draft.getMessage();
+    return {
+      subject: msg.getSubject() || "(no subject)",
+    };
+  });
+}
+
+/**
+ * Shows a modal dialog for selecting a draft template.
+ */
+function showDraftPicker() {
+  const html = HtmlService.createHtmlOutputFromFile("DraftPicker")
+    .setWidth(400)
+    .setHeight(250);
+  SpreadsheetApp.getUi().showModalDialog(html, "Mail Merge — Select Template");
 }
 
 /**
@@ -42,21 +65,10 @@ function onOpen() {
  * @param {Sheet} sheet to read data from
  */
 function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
-  // option to skip browser prompt if you want to use this code in other projects
-  let processedSubjectLine = subjectLine;
-  if (!processedSubjectLine) {
-    processedSubjectLine = Browser.inputBox(
-      "Mail Merge",
-      "Type or copy/paste the subject line of the Gmail " +
-        "draft message you would like to mail merge with:",
-      Browser.Buttons.OK_CANCEL,
-    );
-
-    if (processedSubjectLine === "cancel" || processedSubjectLine === "") {
-      // If no subject line, finishes up
-      return;
-    }
+  if (!subjectLine) {
+    throw new Error("No draft subject line provided.");
   }
+  const processedSubjectLine = subjectLine;
 
   // Gets the draft Gmail message to use as a template
   const emailTemplate = getGmailTemplateFromDrafts_(processedSubjectLine);

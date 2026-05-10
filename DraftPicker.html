@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <base target="_top">
+    <style>
+      body { font-family: Arial, sans-serif; padding: 16px; margin: 0; }
+      select { width: 100%; padding: 8px; font-size: 14px; margin: 12px 0; }
+      .buttons { margin-top: 16px; text-align: right; }
+      button { padding: 8px 20px; font-size: 14px; cursor: pointer; border: 1px solid #ccc; border-radius: 4px; background: #fff; margin-left: 8px; }
+      button.primary { background: #4285f4; color: white; border: none; }
+      button.primary:disabled { opacity: 0.5; cursor: default; }
+      #status { margin-top: 12px; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <label for="draftSelect">Select a Gmail draft to use as template:</label>
+    <select id="draftSelect">
+      <option value="">Loading drafts...</option>
+    </select>
+    <div class="buttons">
+      <button onclick="google.script.host.close()">Cancel</button>
+      <button class="primary" id="sendBtn" onclick="onSend()" disabled>Send Emails</button>
+    </div>
+    <div id="status"></div>
+
+    <script>
+      google.script.run
+        .withSuccessHandler(function(drafts) {
+          var select = document.getElementById('draftSelect');
+          var sendBtn = document.getElementById('sendBtn');
+          if (!drafts || drafts.length === 0) {
+            select.innerHTML = '<option value="">No drafts found</option>';
+            return;
+          }
+          select.innerHTML = '<option value="">-- Choose a draft --</option>';
+          drafts.forEach(function(draft) {
+            var opt = document.createElement('option');
+            opt.value = draft.subject;
+            opt.textContent = draft.subject;
+            select.appendChild(opt);
+          });
+          select.onchange = function() {
+            sendBtn.disabled = !this.value;
+          };
+        })
+        .withFailureHandler(function(err) {
+          document.getElementById('draftSelect').innerHTML =
+            '<option value="">Error loading drafts</option>';
+          document.getElementById('status').textContent = String(err);
+        })
+        .getRecentDrafts();
+
+      function onSend() {
+        var subject = document.getElementById('draftSelect').value;
+        if (!subject) return;
+        document.getElementById('sendBtn').disabled = true;
+        document.getElementById('status').textContent = 'Sending...';
+        google.script.run
+          .withSuccessHandler(function() {
+            document.getElementById('status').textContent = 'Done!';
+            setTimeout(function() { google.script.host.close(); }, 1000);
+          })
+          .withFailureHandler(function(err) {
+            document.getElementById('status').textContent = 'Error: ' + err;
+            document.getElementById('sendBtn').disabled = false;
+          })
+          .sendEmails(subject);
+      }
+    </script>
+  </body>
+</html>
