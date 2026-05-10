@@ -369,7 +369,7 @@ function createDrafts(subjectLine) {
           inlineImages: emailTemplate.inlineImages,
         });
 
-        out.push(["Draft created " + new Date()]);
+        out.push(["Draft created " + Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "yyyy-MM-dd HH:mm")]);
         draftCount++;
       } catch (e) {
         out.push([e.message]);
