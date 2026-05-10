@@ -108,6 +108,11 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
   // Gets the draft Gmail message to use as a template
   const emailTemplate = getGmailTemplateFromDrafts_(processedSubjectLine);
 
+  // Extract sender name from the draft's From field (e.g. "Jane Doe <jane@example.com>")
+  const fromHeader = emailTemplate.from || "";
+  const nameMatch = fromHeader.match(/^([^<]+)</);
+  const senderName = nameMatch ? nameMatch[1].trim() : "";
+
   // Gets the data from the passed sheet
   const dataRange = sheet.getDataRange();
   // Fetches displayed values for each row in the Range HT Andrew Roberts
@@ -194,6 +199,7 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
 
         GmailApp.sendEmail(toAddress, msgObj.subject, msgObj.text, {
           htmlBody: msgObj.html,
+          name: senderName,
           attachments: emailTemplate.attachments,
           inlineImages: emailTemplate.inlineImages,
         });
@@ -269,6 +275,7 @@ function sendEmails(subjectLine, sheet = SpreadsheetApp.getActiveSheet()) {
           text: msg.getPlainBody(),
           html: htmlBody,
         },
+        from: msg.getFrom(),
         attachments: attachments,
         inlineImages: inlineImagesObj,
       };
